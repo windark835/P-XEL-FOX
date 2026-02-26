@@ -1,0 +1,959 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+  <title>Tilki Parkur — 100 Bölüm • 2D Pixel • TAM EKRAN</title>
+  <style>
+    html,body{margin:0;height:100%;background:#0b1024;overflow:hidden;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial}
+    canvas{position:fixed;inset:0;display:block;background:#0b1024;touch-action:none}
+
+    .banner{
+      position:fixed;left:50%;top:10%;transform:translateX(-50%);
+      color:#fff;background:rgba(0,0,0,.65);padding:12px 16px;border-radius:14px;
+      font-weight:900;letter-spacing:.2px;text-align:center;pointer-events:none;display:none;z-index:30
+    }
+
+    /* Fullscreen button */
+    .fsbtn{
+      position:fixed;left:12px;bottom:12px;z-index:40;
+      border:1px solid rgba(255,255,255,.22);
+      background:rgba(255,255,255,.10);
+      color:#fff;font-weight:900;border-radius:14px;
+      padding:10px 12px;cursor:pointer;
+      backdrop-filter: blur(6px);
+      user-select:none;
+    }
+    .fsbtn:active{background:rgba(255,255,255,.18)}
+    @media (display-mode: fullscreen){
+      .fsbtn{display:none}
+    }
+
+    /* Mobile controls */
+    .mobile-ui{position:fixed;inset:0;pointer-events:none;z-index:25;}
+    .joy{
+      position:absolute;left:14px;bottom:14px;width:132px;height:132px;border-radius:50%;
+      background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.18);
+      pointer-events:auto;touch-action:none;
+    }
+    .joy .knob{
+      position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+      width:54px;height:54px;border-radius:50%;
+      background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);
+    }
+    .pad-right{
+      position:absolute;right:14px;bottom:14px;display:flex;gap:12px;align-items:flex-end;
+      pointer-events:auto;
+    }
+    .mbtn{
+      width:72px;height:72px;border-radius:18px;border:1px solid rgba(255,255,255,.22);
+      background:rgba(255,255,255,.10);color:#fff;font-weight:900;
+      display:flex;align-items:center;justify-content:center;
+      user-select:none;touch-action:none;
+    }
+    .mbtn:active{background:rgba(255,255,255,.18)}
+    .mbtn small{display:block;font-size:11px;opacity:.95;line-height:1.1;text-align:center}
+    .col{display:flex;flex-direction:column;gap:12px}
+    @media (min-width: 980px){ .joy,.mbtn{opacity:.55} }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="banner" id="banner"></div>
+<button class="fsbtn" id="fsBtn">⛶ TAM EKRAN</button>
+
+<div class="mobile-ui" aria-hidden="true">
+  <div class="joy" id="joy"><div class="knob" id="knob"></div></div>
+  <div class="pad-right">
+    <div class="col">
+      <div class="mbtn" id="btnInteract"><small>SANDIK<br/>E</small></div>
+      <div class="mbtn" id="btnDef"><small>SAVUN<br/>Q</small></div>
+    </div>
+    <div class="col">
+      <div class="mbtn" id="btnJump"><small>Zıpla<br/>⤒</small></div>
+      <div class="mbtn" id="btnAttack"><small>SALDIRI<br/>X</small></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // =========================
+  // FULLSCREEN
+  // =========================
+  const fsBtn = document.getElementById("fsBtn");
+  async function goFullscreen(){
+    const el = document.documentElement;
+    try{
+      if (!document.fullscreenElement){
+        await el.requestFullscreen?.();
+      }
+    }catch(e){}
+  }
+  fsBtn.addEventListener("click", goFullscreen);
+  document.addEventListener("keydown",(e)=>{
+    if (e.key.toLowerCase()==="f") goFullscreen(); // F ile tam ekran
+  });
+  document.addEventListener("fullscreenchange",()=>{
+    fsBtn.style.display = document.fullscreenElement ? "none" : "block";
+    resize(); // yeniden ölçekle
+  });
+
+  // =========================
+  // PIXEL CANVAS
+  // =========================
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d", { alpha:false });
+  ctx.imageSmoothingEnabled = false;
+
+  const W = 384, H = 216;
+  const off = document.createElement("canvas");
+  off.width=W; off.height=H;
+  const g = off.getContext("2d", { alpha:false });
+  g.imageSmoothingEnabled = false;
+
+  function resize(){
+    const ww=innerWidth, hh=innerHeight;
+    const scale = Math.max(1, Math.floor(Math.min(ww/W, hh/H)));
+    canvas.width = W*scale;
+    canvas.height = H*scale;
+  }
+  addEventListener("resize", resize);
+  resize();
+
+  // =========================
+  // BANNER
+  // =========================
+  const banner = document.getElementById("banner");
+  function showBanner(text, ms=1000){
+    banner.textContent=text;
+    banner.style.display="block";
+    clearTimeout(showBanner._t);
+    showBanner._t=setTimeout(()=>banner.style.display="none", ms);
+  }
+
+  // =========================
+  // INPUT
+  // =========================
+  const keys = new Set();
+  addEventListener("keydown",(e)=>{
+    const k=e.key.toLowerCase();
+    keys.add(k);
+    if (k==="r") restartLevel();
+    if (["arrowup","arrowdown","arrowleft","arrowright"," "].includes(k) || e.key===" ") e.preventDefault();
+  }, {passive:false});
+  addEventListener("keyup",(e)=>keys.delete(e.key.toLowerCase()));
+
+  // =========================
+  // MOBILE CONTROLS
+  // =========================
+  const joy = document.getElementById("joy");
+  const knob = document.getElementById("knob");
+  const btnJump = document.getElementById("btnJump");
+  const btnAttack = document.getElementById("btnAttack");
+  const btnInteract = document.getElementById("btnInteract");
+  const btnDef = document.getElementById("btnDef");
+
+  const mobile = {dx:0, active:false, jump:false, attackTap:false, interactTap:false, defTap:false};
+
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const aabb=(a,b)=> a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+
+  function setKnob(dx,dy){
+    const R=50;
+    knob.style.transform=`translate(${dx*R}px,${dy*R}px) translate(-50%,-50%)`;
+  }
+  let joyPointerId=null, joyCenter={x:0,y:0};
+
+  function joyStart(e){
+    joyPointerId=e.pointerId;
+    mobile.active=true;
+    const r=joy.getBoundingClientRect();
+    joyCenter={x:r.left+r.width/2, y:r.top+r.height/2};
+    joy.setPointerCapture(e.pointerId);
+    joyMove(e);
+  }
+  function joyMove(e){
+    if (!mobile.active || e.pointerId!==joyPointerId) return;
+    const dx=(e.clientX-joyCenter.x), dy=(e.clientY-joyCenter.y);
+    const dist=Math.hypot(dx,dy);
+    const max=48;
+    const nx=dist?dx/dist:0, ny=dist?dy/dist:0;
+    const amt=Math.min(1, dist/max);
+    mobile.dx = clamp(nx*amt, -1, 1);
+    setKnob(nx*amt, ny*amt);
+  }
+  function joyEnd(e){
+    if (e.pointerId!==joyPointerId) return;
+    mobile.active=false; mobile.dx=0; joyPointerId=null;
+    setKnob(0,0);
+  }
+  joy.addEventListener("pointerdown",joyStart);
+  joy.addEventListener("pointermove",joyMove);
+  joy.addEventListener("pointerup",joyEnd);
+  joy.addEventListener("pointercancel",joyEnd);
+
+  function tapButton(el, name){
+    el.addEventListener("pointerdown",(e)=>{
+      e.preventDefault();
+      if (name==="jump") mobile.jump=true;
+      if (name==="attack") mobile.attackTap=true;
+      if (name==="interact") mobile.interactTap=true;
+      if (name==="def") mobile.defTap=true;
+      el.setPointerCapture(e.pointerId);
+    }, {passive:false});
+    el.addEventListener("pointerup",(e)=>{
+      e.preventDefault();
+      if (name==="jump") mobile.jump=false;
+    }, {passive:false});
+    el.addEventListener("pointercancel",()=>{
+      if (name==="jump") mobile.jump=false;
+    });
+  }
+  tapButton(btnJump,"jump");
+  tapButton(btnAttack,"attack");
+  tapButton(btnInteract,"interact");
+  tapButton(btnDef,"def");
+
+  // =========================
+  // RNG
+  // =========================
+  function mulberry32(seed){
+    return function(){
+      let t = seed += 0x6D2B79F5;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+  }
+
+  // =========================
+  // BIOMES + CONTROLS
+  // =========================
+  const BIOMES = [
+    {name:"Bahar Ormanı", sky:"#7fd1ff", hill:"#5fbf6a", trunk:"#2f7a4c", dirt:"#c59a5a", grass:"#58c76b", enemy1:"#5a3b25", enemy2:"#2f3f2b", boss:"#3a6b2f"},
+    {name:"Çöl", sky:"#ffd08a", hill:"#e6b566", trunk:"#b07a3b", dirt:"#d4a55f", grass:"#e9d38e", enemy1:"#7a4a24", enemy2:"#5b2e14", boss:"#8a4a18"},
+    {name:"Buz Mağarası", sky:"#bfe9ff", hill:"#7ec6ff", trunk:"#4f8fb6", dirt:"#8fb3c7", grass:"#d8f4ff", enemy1:"#2b5f7a", enemy2:"#1b3e52", boss:"#1f6fa3"},
+    {name:"Bataklık", sky:"#a6d6a6", hill:"#5c9b6a", trunk:"#2f5c3f", dirt:"#7b6a4a", grass:"#3aa85a", enemy1:"#2d3a2f", enemy2:"#1f2621", boss:"#345b3f"},
+    {name:"Lav Kalesi", sky:"#ff8a7a", hill:"#5b1d1d", trunk:"#3a1a1a", dirt:"#6b4a2a", grass:"#aa3a2a", enemy1:"#3a2a1d", enemy2:"#20130f", boss:"#8a1f1f"},
+  ];
+  const CONTROL_SCHEMES = [
+    {left:["a","arrowleft"], right:["d","arrowright"], jump:["w","arrowup"," "]},
+    {left:["s","a","arrowleft"], right:["w","d","arrowright"], jump:[" ","arrowup"]},
+    {left:["j","a","arrowleft"], right:["l","d","arrowright"], jump:["i"," ","arrowup"]},
+    {left:["arrowleft","a"], right:["arrowright","d"], jump:["arrowup"," ","w"]},
+    {left:["w","s","arrowleft"], right:["a","d","arrowright"], jump:[" ","arrowup"]},
+  ];
+  function biomeIndexForLevel(i){ return Math.floor(i/20); }
+  function schemeForBiome(bi){ return CONTROL_SCHEMES[bi % CONTROL_SCHEMES.length]; }
+  function pressedAny(list){ for (const k of list) if (keys.has(k)) return true; return false; }
+
+  // =========================
+  // PHYSICS
+  // =========================
+  const GRAV = 980;
+  const MOVE_BASE = 150;
+  const JUMP_BASE = 350;
+  const FRICTION = 0.82;
+
+  // =========================
+  // PLAYER
+  // =========================
+  const player = {
+    x:10,y:10,w:10,h:12,
+    vx:0,vy:0,onGround:false, face:1,
+    state:"alive", timer:0,
+    hp:3, maxHp:3,
+    inv:{ def:6, jumpBoost:12, hammer:true, weapon:1 },
+    defenseActive:0,
+    attackCD:0, slashT:0,
+    invuln:0
+  };
+
+  // =========================
+  // CAMERA
+  // =========================
+  const cam={x:0,y:0};
+  function updateCam(){
+    const targetX = player.x - 120;
+    cam.x = clamp(targetX, 0, Math.max(0, world.bounds.w - W));
+    cam.x = Math.floor(cam.x);
+  }
+
+  // =========================
+  // PARTICLES
+  // =========================
+  const sparks=[];
+  function spawnSparks(x,y, big=false){
+    const n = big ? 10 : 6;
+    for (let i=0;i<n;i++){
+      const a=Math.random()*Math.PI*2;
+      const spd=(big?90:70)+Math.random()*(big?60:40);
+      sparks.push({x,y,vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, t:0.22+Math.random()*0.10});
+    }
+  }
+
+  // =========================
+  // DAMAGE / DEFENSE
+  // =========================
+  function dieNow(){
+    player.state="dead";
+    player.timer=0.95;
+    showBanner("💔 Öldün! Yeniden…", 900);
+  }
+  function takeDamage(reason="Hasar"){
+    if (player.state!=="alive") return;
+    if (player.invuln>0) return;
+
+    if (player.defenseActive > 0){
+      player.defenseActive = 0;
+      player.invuln = 0.45;
+      spawnSparks(player.x+player.w/2, player.y+6, true);
+      showBanner("🛡 Savunma kırıldı!", 800);
+      return;
+    }
+
+    player.hp -= 1;
+    player.invuln = 0.75;
+    player.vx = -player.face * 80;
+    player.vy = -220;
+    showBanner(`💥 ${reason}`, 650);
+    if (player.hp <= 0) dieNow();
+  }
+  function useDefense(){
+    if (player.state!=="alive") return;
+    if (player.defenseActive > 0) return;
+    if (player.inv.def <= 0) return;
+
+    player.inv.def--;
+    player.defenseActive = 1.6;
+    showBanner("🛡 Savunma!", 600);
+  }
+
+  // =========================
+  // LOOT (CHESTS ONLY)
+  // =========================
+  function mulLoot(rand, bi){
+    const r=rand();
+    if (r<0.45) return {type:"def", amount: 3 + bi};
+    if (r<0.70) return {type:"jump", amount: 6 + bi*2};
+    if (r<0.85) return {type:"weapon", amount: 1};
+    return {type:"hammer", amount: 1};
+  }
+  function applyLoot(loot){
+    if (!loot) return;
+    if (loot.type==="def"){ player.inv.def += loot.amount; showBanner("🎁 Savunma +", 600); }
+    else if (loot.type==="jump"){ player.inv.jumpBoost += loot.amount; showBanner("🎁 Zıplama +", 600); }
+    else if (loot.type==="weapon"){ player.inv.weapon += loot.amount; showBanner("🎁 Silah +", 600); }
+    else if (loot.type==="hammer"){ player.inv.hammer = true; showBanner("🎁 Çekiç", 600); }
+  }
+
+  // =========================
+  // WORLD / LEVELS
+  // =========================
+  const levels = build100Levels();
+  let levelIndex=0;
+  let world=null;
+
+  function resetPlayerForLevel(){
+    player.x=world.start.x; player.y=world.start.y;
+    player.vx=0; player.vy=0;
+    player.onGround=false;
+    player.face=1;
+    player.state="alive";
+    player.timer=0;
+    player.invuln=0.55;
+    player.attackCD=0;
+    player.slashT=0;
+    player.defenseActive=0;
+  }
+
+  function loadLevel(i){
+    levelIndex=i;
+    world=JSON.parse(JSON.stringify(levels[i]));
+    if (i%20===0){
+      const bi=biomeIndexForLevel(i);
+      player.inv.def += 4 + bi*2;
+      player.inv.jumpBoost += 6 + bi*2;
+      player.inv.weapon += (bi>=1?1:0);
+    }
+    resetPlayerForLevel();
+    showBanner(`Bölüm ${levelIndex+1}/100`, 700);
+  }
+
+  function restartLevel(){
+    world=JSON.parse(JSON.stringify(levels[levelIndex]));
+    resetPlayerForLevel();
+  }
+
+  function nextLevel(){
+    if (levelIndex < levels.length-1) loadLevel(levelIndex+1);
+    else showBanner("🎉 100/100 bitti!", 1600);
+  }
+
+  function winLevel(){
+    if (player.state!=="alive") return;
+    player.state="win";
+    player.timer=0.8;
+    showBanner("✅ Tamam!", 700);
+  }
+
+  function interact(){
+    const pb={x:player.x,y:player.y,w:player.w,h:player.h};
+    for (const c of world.chests){
+      if (!c.opened && aabb(pb,c)){
+        c.opened=true;
+        applyLoot(c.loot);
+        return;
+      }
+    }
+  }
+
+  // =========================
+  // COMBAT
+  // =========================
+  function attackRange(){
+    return { x: player.face===1 ? player.x+player.w : player.x-12, y: player.y+1, w: 12, h: 12 };
+  }
+  function isBehindTurret(t){
+    const pc = player.x + player.w/2;
+    const tc = t.x + t.w/2;
+    return (t.dir===1) ? (pc < tc - 2) : (pc > tc + 2);
+  }
+
+  function doAttack(){
+    if (player.inv.weapon<=0) { showBanner("⚔", 350); return; }
+    if (player.attackCD>0) return;
+
+    player.attackCD=0.22;
+    player.slashT=0.14;
+    const r = attackRange();
+
+    for (const e of world.enemies){
+      if (e.hp>0 && aabb(r,e)){ e.hp -= 1; spawnSparks(r.x+r.w/2, r.y+6); }
+    }
+
+    if (world.boxer && world.boxer.hp>0 && aabb(r, world.boxer)){
+      world.boxer.hp -= 1;
+      spawnSparks(world.boxer.x+world.boxer.w/2, world.boxer.y+6, true);
+      if (world.boxer.hp<=0){ showBanner("🥊✅", 900); winLevel(); }
+    }
+
+    if (world.bossTurret && world.bossTurret.active && world.bossTurret.hp>0){
+      const t = world.bossTurret;
+      if (aabb(r,t) && isBehindTurret(t)){
+        t.hp -= 1;
+        spawnSparks(t.x+t.w/2, t.y+4, true);
+        if (t.hp<=0){ t.active=false; showBanner("🎯✅", 900); }
+      }
+    }
+
+    if (world.boss && world.boss.hp>0 && aabb(r, world.boss)){
+      const bo=world.boss;
+      const pc = player.x + player.w/2;
+      const bc = bo.x + bo.w/2;
+      const inFront = (bo.face===1) ? (pc > bc) : (pc < bc);
+
+      if (bo.shield > 0 && inFront){ bo.shield -= 1; spawnSparks(bo.x+bo.w/2, bo.y+6, true); }
+      else {
+        bo.hp -= 1; spawnSparks(bo.x+bo.w/2, bo.y+6, true);
+        if (bo.hp<=0){ showBanner("👑✅", 900); winLevel(); }
+      }
+    }
+
+    if (player.inv.hammer){
+      for (const p of world.platforms){
+        if (p.type==="break" && p.state!==2 && aabb(r,p)){ p.state=2; spawnSparks(p.x+p.w/2, p.y+4); }
+      }
+    }
+  }
+
+  // =========================
+  // LEVEL BUILDER (100)
+  // =========================
+  function build100Levels(){
+    const out=[];
+    for (let i=0;i<100;i++){
+      const bi=Math.floor(i/20);
+      const local=(i%20)+1;
+      const isBoss=(local===20);
+      const isBoxer=(i===49);
+      const rand=mulberry32(20000 + i*101);
+      const groundY=170;
+
+      const platforms=[], spikes=[], saws=[], darts=[], projectiles=[], enemies=[], chests=[];
+      let boss=null, bossTurret=null, goal=null, boxer=null;
+
+      platforms.push({x:0,y:groundY,w:140,h:46,type:"normal",state:0,t:0});
+
+      let x=140, y=groundY;
+      const segments = 6 + Math.floor(local/3);
+      const maxLen = 720 + local*16 + bi*60;
+      const forkAt = Math.floor(segments*0.55);
+      let fork=null;
+
+      for (let s=0;s<segments;s++){
+        x += Math.floor(10 + local*0.7 + rand()*10);
+        const pw = clamp(Math.floor(70 - local*0.35 + rand()*26), 44, 96);
+        y = clamp(y + Math.floor((rand()-0.5)*(local*1.8)), 98, groundY);
+
+        let type="normal";
+        if (!isBoss && !isBoxer){
+          const roll=rand();
+          const crumbleChance = 0.05 + local*0.003;
+          const breakChance = 0.05 + local*0.002;
+          if (roll < breakChance) type="break";
+          else if (roll < breakChance + crumbleChance) type="crumble";
+        }
+        platforms.push({x,y,w:pw,h:10,type,state:0,t:0});
+
+        const hazardMult = isBoxer ? 0.25 : 1.0;
+        if (!isBoss && !isBoxer && local>=5 && rand()< (0.22 + bi*0.03)*hazardMult)
+          spikes.push({x:x+14+rand()*Math.max(1,pw-28), y:y-6, w:14, h:6, kind:"static"});
+
+        if (!isBoss && !isBoxer && local>=10 && rand()< (0.10 + bi*0.03)*hazardMult)
+          spikes.push({x:x+16+rand()*Math.max(1,pw-30), y:y, w:14, h:6, kind:"pop",
+            popped:false, popT:0, popRange:34 + bi*8 + local*0.9, _rise:0});
+
+        if (!isBoss && !isBoxer && local>=9 && rand()< (0.14 + bi*0.03)*hazardMult){
+          const minX=x+10, maxX=x+pw-10;
+          saws.push({ x:minX + rand()*Math.max(1,maxX-minX), y:y - 16 - rand()*10,
+            r: 6 + rand()*2, active:true,
+            vx:(rand()<0.5?-1:1)*(34 + local*0.6 + bi*4), minX,maxX, angle:0 });
+        }
+
+        if (!isBoss && !isBoxer && bi>=2 && local>=12 && rand()< (0.10 + bi*0.02)*hazardMult)
+          darts.push({x:(x+pw/2)|0, y:y-18, w:8, h:8, active:false, cooldown: 1.1 + rand()*0.6, dir:(rand()<0.5?-1:1)});
+
+        if (!isBoss && !isBoxer && local>=8 && rand()<0.20 + bi*0.03)
+          enemies.push({ x:x+12+rand()*Math.max(1,pw-24), y:y-10, w:12,h:10,
+            vx:(rand()<0.5?-1:1)*(24 + local*0.4 + bi*4), minX:x+6, maxX:x+pw-6, hp:1 });
+
+        if (s===forkAt && !isBoss && !isBoxer)
+          fork = { x: x + pw + 10, yMain: y, ySide: clamp(y-46, 74, groundY-10) };
+
+        x += pw;
+        if (x > maxLen) break;
+      }
+
+      if (fork && !isBoss && !isBoxer){
+        platforms.push({x:fork.x, y:fork.yMain, w:26, h:10, type:"normal",state:0,t:0});
+        let sx=fork.x+10, sy=fork.ySide;
+        for (let k=0;k<3;k++){
+          platforms.push({x:sx,y:sy,w:44,h:10,type:"normal",state:0,t:0});
+          if (rand()<0.20) spikes.push({x:sx+12,y:sy-6,w:14,h:6,kind:"static"});
+          sx += 50; sy = clamp(sy + (rand()<0.5?-6:6), 72, groundY-18);
+        }
+        chests.push({x:sx+10,y:sy-10,w:10,h:10,opened:false,loot:mulLoot(rand,bi)});
+        platforms.push({x:sx+36,y:groundY-18,w:50,h:10,type:"normal",state:0,t:0});
+      }
+
+      const endX = Math.max(x+50, 600 + local*12 + bi*50);
+
+      if (isBoxer){
+        const arenaX = endX - 210;
+        platforms.length = 0; spikes.length = 0; saws.length = 0; darts.length = 0; enemies.length = 0;
+        platforms.push({x:0,y:groundY,w:140,h:46,type:"normal",state:0,t:0});
+        platforms.push({x:arenaX,y:groundY,w:340,h:46,type:"normal",state:0,t:0});
+        boxer = { x: arenaX+240, y: groundY-16, w:16, h:16, hp: player.maxHp, maxHp: player.maxHp, vx: 0, punchCD: 0, face: -1 };
+        goal = null;
+      } else if (isBoss){
+        const arenaX = endX - 170;
+        platforms.push({x:arenaX,y:groundY,w:300,h:46,type:"normal",state:0,t:0});
+        const needHits = 5 + bi*2;
+        boss = { x:arenaX+170, y:groundY-20, w:28, h:20, hp:needHits, maxHp:needHits, shield: 2 + bi,
+          vx:(28 + bi*6), minX:arenaX+30, maxX:arenaX+270, face:-1 };
+        bossTurret = { x: arenaX+40, y: groundY-22, w:10, h:10, hp: 2 + bi, active:true, cooldown: 1.25, dir: 1 };
+        goal=null;
+      } else {
+        platforms.push({x:endX,y:groundY,w:160,h:46,type:"normal",state:0,t:0});
+        goal={x:endX+125, y:groundY-22, w:8,h:22};
+      }
+
+      out.push({ biome:bi, bounds:{w:endX+220,h:H}, start:{x:16,y:groundY-48}, groundY,
+        platforms, spikes, saws, darts, projectiles, enemies, chests, goal, boss, bossTurret, boxer });
+    }
+    return out;
+  }
+
+  // =========================
+  // DRAW
+  // =========================
+  function drawBackground(){
+    const b=BIOMES[biomeIndexForLevel(levelIndex)];
+    g.fillStyle=b.sky; g.fillRect(0,0,W,H);
+    g.fillStyle=b.hill;
+    for (let x=0;x<W;x+=16){
+      const y=58 + Math.floor(Math.sin((x+cam.x*0.18)*0.06)*4);
+      g.fillRect(x,y,16,H-y);
+    }
+    g.fillStyle=b.trunk;
+    for (let i=0;i<34;i++){
+      const xx=(i*26 - (cam.x*0.25)%26)|0;
+      const yy=70+(i%3)*3;
+      g.fillRect(xx,yy,6,20);
+      g.fillRect(xx-6,yy-8,18,10);
+    }
+  }
+  function drawPlatform(p){
+    if (p.type==="crumble" && p.state===2) return;
+    if (p.type==="break" && p.state===2) return;
+    const b=BIOMES[biomeIndexForLevel(levelIndex)];
+    const x=(p.x-cam.x)|0, y=(p.y-cam.y)|0;
+    g.fillStyle=b.dirt; g.fillRect(x,y,p.w,p.h);
+    g.fillStyle=b.grass; g.fillRect(x,y,p.w,3);
+  }
+  function drawFox(){
+    const x=(player.x-cam.x)|0, y=(player.y-cam.y)|0;
+    const blink = player.invuln>0 && ((Math.floor(performance.now()/90)%2)===0);
+    if (blink) return;
+    g.fillStyle="#ff7a2f"; g.fillRect(x,y+3,player.w,player.h-3);
+    g.fillStyle="#ffe6cf"; g.fillRect(x+2,y+6,player.w-4,player.h-7);
+    g.fillStyle="#ff7a2f"; g.fillRect(x+1,y-1,player.w-2,6);
+    g.fillStyle="#1b1b1b"; g.fillRect(x+3,y+1,1,1); g.fillRect(x+player.w-4,y+1,1,1);
+    if (player.defenseActive>0){ g.fillStyle="rgba(90,214,255,.18)"; g.fillRect(x-1,y-1,player.w+2,player.h+2); }
+    const handX = player.face===1 ? x+player.w : x-6, handY=y+7;
+    g.fillStyle="#6b4a2a"; g.fillRect(handX, handY, 2, 3);
+    g.fillStyle="#cfd8dc"; g.fillRect(player.face===1 ? handX+2 : handX-4, handY-1, 4, 2);
+    if (player.slashT>0){
+      g.fillStyle="rgba(255,255,255,.85)";
+      const len=10, sx=player.face===1?x+player.w+2:x-8, sy=y+4;
+      for (let i=0;i<len;i++) g.fillRect(sx + (player.face===1? i:-i), sy+(i%2), 1,1);
+    }
+    // HP bar above head
+    g.fillStyle="rgba(0,0,0,.35)"; g.fillRect(x, y-4, player.w, 2);
+    g.fillStyle="#ff4a4a"; g.fillRect(x, y-4, Math.floor(player.w*(player.hp/player.maxHp)), 2);
+  }
+  function drawSpikes(sp){
+    const rise = (sp.kind==="pop") ? (sp._rise||0) : 0;
+    const x=(sp.x-cam.x)|0, y=((sp.y-rise)-cam.y)|0;
+    g.fillStyle="#1f1f1f";
+    const n=4, step=sp.w/n;
+    for (let i=0;i<n;i++){
+      const xx=x+i*step;
+      g.beginPath(); g.moveTo(xx,y+sp.h); g.lineTo(xx+step*0.5,y); g.lineTo(xx+step,y+sp.h); g.closePath(); g.fill();
+    }
+  }
+  function drawEnemy(e){
+    if (e.hp<=0) return;
+    const b=BIOMES[biomeIndexForLevel(levelIndex)];
+    const x=(e.x-cam.x)|0, y=(e.y-cam.y)|0;
+    g.fillStyle=b.enemy1; g.fillRect(x,y,e.w,e.h);
+    g.fillStyle="#fff"; g.fillRect(x+3,y+3,2,2); g.fillRect(x+e.w-5,y+3,2,2);
+  }
+  function drawChest(c){
+    const x=(c.x-cam.x)|0, y=(c.y-cam.y)|0;
+    g.fillStyle=c.opened?"#7b4b2a":"#b06a3a"; g.fillRect(x,y,c.w,c.h);
+    g.fillStyle=c.opened?"#ddd":"#ffd85a"; g.fillRect(x+4,y+2,2,2);
+  }
+  function drawGoal(goal){
+    const x=(goal.x-cam.x)|0, y=(goal.y-cam.y)|0;
+    g.fillStyle="#6b4a2a"; g.fillRect(x+3,y,2,goal.h);
+    g.fillStyle="#ff5a5a"; g.fillRect(x+5,y+2,6,4);
+  }
+  function drawBoss(bo){
+    if (!bo || bo.hp<=0) return;
+    const b=BIOMES[biomeIndexForLevel(levelIndex)];
+    const x=(bo.x-cam.x)|0, y=(bo.y-cam.y)|0;
+    g.fillStyle=b.boss; g.fillRect(x,y,bo.w,bo.h);
+    if (bo.shield>0){ g.fillStyle="rgba(90,214,255,.16)"; g.fillRect(x-1,y-1,bo.w+2,bo.h+2); }
+  }
+  function drawTurret(t){
+    if (!t || !t.active) return;
+    const x=(t.x-cam.x)|0, y=(t.y-cam.y)|0;
+    g.fillStyle="#2b2b2b"; g.fillRect(x,y,t.w,t.h);
+    g.fillStyle="#666"; g.fillRect(x+2,y+3,6,2);
+  }
+  function drawProjectile(p){
+    const x=(p.x-cam.x)|0, y=(p.y-cam.y)|0;
+    g.fillStyle="#111"; g.fillRect(x,y,p.w,p.h);
+  }
+  function drawSaw(s){
+    const x=(s.x-cam.x)|0, y=(s.y-cam.y)|0;
+    g.fillStyle="#cfd8dc";
+    for (let yy=-s.r;yy<=s.r;yy++){
+      for (let xx=-s.r;xx<=s.r;xx++){
+        if (xx*xx+yy*yy<=s.r*s.r) g.fillRect(x+xx,y+yy,1,1);
+      }
+    }
+  }
+  function drawBoxer(bx){
+    if (!bx || bx.hp<=0) return;
+    const x=(bx.x-cam.x)|0, y=(bx.y-cam.y)|0;
+    g.fillStyle="#3b3b3b"; g.fillRect(x,y,bx.w,bx.h);
+  }
+  function drawSparks(){
+    for (const s of sparks){
+      const x=(s.x-cam.x)|0, y=(s.y-cam.y)|0;
+      if (s.t<=0) continue;
+      g.fillStyle = (s.t>0.12) ? "#ffd85a" : "#fff";
+      g.fillRect(x,y,1,1);
+    }
+  }
+
+  // =========================
+  // STEP
+  // =========================
+  function step(dt){
+    if (!world) return;
+
+    const bi=world.biome;
+    const scheme=schemeForBiome(bi);
+
+    const tapAttack=mobile.attackTap; mobile.attackTap=false;
+    const tapInteract=mobile.interactTap; mobile.interactTap=false;
+    const tapDef=mobile.defTap; mobile.defTap=false;
+
+    player.attackCD = Math.max(0, player.attackCD - dt);
+    player.slashT = Math.max(0, player.slashT - dt);
+    player.invuln = Math.max(0, player.invuln - dt);
+    player.defenseActive = Math.max(0, player.defenseActive - dt);
+
+    if (player.state==="dead"){
+      player.timer -= dt;
+      player.vy += GRAV*dt;
+      player.x += player.vx*dt;
+      player.y += player.vy*dt;
+      updateCam();
+      if (player.timer<=0) restartLevel();
+      return;
+    }
+    if (player.state==="win"){
+      player.timer -= dt;
+      updateCam();
+      if (player.timer<=0) nextLevel();
+      return;
+    }
+
+    if (keys.has("q") || tapDef){
+      if (!step._qHeld){ useDefense(); step._qHeld=true; }
+    } else step._qHeld=false;
+
+    if (keys.has("x") || tapAttack){
+      if (!step._xHeld){ doAttack(); step._xHeld=true; }
+    } else step._xHeld=false;
+
+    if (keys.has("e") || tapInteract){
+      if (!step._eHeld){ interact(); step._eHeld=true; }
+    } else step._eHeld=false;
+
+    const leftKey=pressedAny(scheme.left), rightKey=pressedAny(scheme.right), jumpKey=pressedAny(scheme.jump);
+    const joyLeft=mobile.dx<-0.25, joyRight=mobile.dx>0.25;
+    const left=leftKey||joyLeft, right=rightKey||joyRight;
+    const jump = jumpKey || mobile.jump;
+
+    const moveSpeed = MOVE_BASE + bi*4;
+    const jumpBase = JUMP_BASE + bi*6;
+
+    if (left && !right){ player.vx = -moveSpeed; player.face=-1; }
+    else if (right && !left){ player.vx = moveSpeed; player.face=1; }
+    else player.vx *= Math.pow(FRICTION, dt*60);
+
+    if (jump && player.onGround){
+      let jv=jumpBase;
+      if (keys.has("shift") && player.inv.jumpBoost>0){ player.inv.jumpBoost--; jv += 80; }
+      player.vy = -jv;
+      player.onGround=false;
+    }
+
+    player.vy += GRAV*dt;
+
+    const feet={x:player.x+2,y:player.y+player.h,w:player.w-4,h:2};
+    for (const p of world.platforms){
+      if (p.type==="crumble" && p.state!==2){
+        if (aabb(feet, {x:p.x,y:p.y,w:p.w,h:2})) p.state=Math.max(p.state,1);
+        if (p.state===1){ p.t+=dt; if (p.t>0.70) p.state=2; }
+      }
+    }
+    for (const sp of world.spikes){
+      if (sp.kind==="pop" && !sp.popped){
+        const dx=Math.abs((sp.x+sp.w/2)-(player.x+player.w/2));
+        if (dx < sp.popRange){ sp.popped=true; sp.popT=0; }
+      }
+      if (sp.kind==="pop" && sp.popped) sp.popT += dt;
+    }
+
+    const allTurrets = [...world.darts];
+    if (world.bossTurret) allTurrets.push(world.bossTurret);
+
+    for (const t of allTurrets){
+      if (!t || !t.active) continue;
+      if (t !== world.bossTurret){
+        const dx=Math.abs(t.x - (player.x+player.w/2));
+        if (dx < 170) t.active=true; else continue;
+      }
+      t.cooldown -= dt;
+      if (t.cooldown <= 0){
+        t.cooldown = 1.35 + Math.random()*0.45;
+        world.projectiles.push({x:t.x, y:t.y+3, w:6, h:2, vx:(t.dir||-1)*(105 + bi*12)});
+      }
+    }
+
+    player.x += player.vx*dt;
+    player.x = clamp(player.x, 0, world.bounds.w - player.w);
+
+    const pbox={x:player.x,y:player.y,w:player.w,h:player.h};
+    for (const p of world.platforms){
+      if (p.type==="crumble" && p.state===2) continue;
+      if (p.type==="break" && p.state===2) continue;
+      if (aabb(pbox,p)){
+        if (player.vx>0) player.x = p.x - player.w;
+        else if (player.vx<0) player.x = p.x + p.w;
+      }
+      pbox.x = player.x;
+    }
+
+    player.y += player.vy*dt;
+    player.onGround=false;
+    const ybox={x:player.x,y:player.y,w:player.w,h:player.h};
+    for (const p of world.platforms){
+      if (p.type==="crumble" && p.state===2) continue;
+      if (p.type==="break" && p.state===2) continue;
+      if (aabb(ybox,p)){
+        if (player.vy>0){
+          player.y = p.y - player.h;
+          player.vy = 0;
+          player.onGround=true;
+        } else if (player.vy<0){
+          player.y = p.y + p.h;
+          player.vy = 0;
+        }
+      }
+      ybox.y = player.y;
+    }
+
+    if (player.y > H + 60) takeDamage("Düştün");
+
+    for (const s of world.saws){
+      s.x += s.vx*dt;
+      if (s.x<s.minX){ s.x=s.minX; s.vx*=-1; }
+      if (s.x>s.maxX){ s.x=s.maxX; s.vx*=-1; }
+      const cx=s.x, cy=s.y, r=s.r;
+      const nx=clamp(cx, player.x, player.x+player.w);
+      const ny=clamp(cy, player.y, player.y+player.h);
+      const dx=cx-nx, dy=cy-ny;
+      if (dx*dx+dy*dy <= r*r) takeDamage("Testere");
+    }
+
+    for (const pr of world.projectiles){
+      pr.x += pr.vx*dt;
+      if (aabb({x:player.x,y:player.y,w:player.w,h:player.h}, pr)) takeDamage("Mermi");
+    }
+    world.projectiles = world.projectiles.filter(p=> p.x>cam.x-100 && p.x<cam.x+W+360);
+
+    for (const sp of world.spikes){
+      let hit=sp;
+      if (sp.kind==="pop"){
+        const t=clamp(sp.popT/0.22,0,1);
+        sp._rise=6*t;
+        hit={x:sp.x,y:sp.y-sp._rise,w:sp.w,h:sp.h};
+      }
+      if (aabb({x:player.x,y:player.y,w:player.w,h:player.h}, hit)) takeDamage("Diken");
+    }
+
+    for (const e of world.enemies){
+      if (e.hp<=0) continue;
+      e.x += e.vx*dt;
+      if (e.x<e.minX){ e.x=e.minX; e.vx*=-1; }
+      if (e.x+e.w>e.maxX){ e.x=e.maxX-e.w; e.vx*=-1; }
+
+      const pb={x:player.x,y:player.y,w:player.w,h:player.h};
+      if (aabb(pb,e)){
+        const prevBottom = player.y - player.vy*dt + player.h;
+        if (player.vy>0 && prevBottom <= e.y+2){
+          e.hp -= 1;
+          player.vy = -240;
+          spawnSparks(e.x+e.w/2, e.y+4);
+        } else takeDamage("Canavar");
+      }
+    }
+
+    if (world.boss && world.boss.hp>0){
+      const bo=world.boss;
+      bo.face = ((player.x+player.w/2) >= (bo.x+bo.w/2)) ? 1 : -1;
+      bo.x += bo.vx*dt;
+      if (bo.x<bo.minX){ bo.x=bo.minX; bo.vx*=-1; }
+      if (bo.x+bo.w>bo.maxX){ bo.x=bo.maxX-bo.w; bo.vx*=-1; }
+
+      const pb={x:player.x,y:player.y,w:player.w,h:player.h};
+      if (aabb(pb,bo)){
+        const prevBottom = player.y - player.vy*dt + player.h;
+        if (player.vy>0 && prevBottom <= bo.y+2){
+          const pc=player.x+player.w/2, bc=bo.x+bo.w/2;
+          const inFront = (bo.face===1) ? (pc > bc) : (pc < bc);
+          if (bo.shield>0 && inFront) bo.shield -= 1;
+          else { bo.hp -= 1; if (bo.hp<=0){ showBanner("👑✅", 900); winLevel(); } }
+          player.vy = -260;
+        } else takeDamage("Boss");
+      }
+    }
+
+    if (world.boxer && world.boxer.hp>0){
+      const bx=world.boxer;
+      bx.face = ((player.x+player.w/2) >= (bx.x+bx.w/2)) ? 1 : -1;
+      const dist = (player.x+player.w/2) - (bx.x+bx.w/2);
+      const want = Math.abs(dist) > 22 ? Math.sign(dist) : 0;
+      bx.vx = want * 60;
+      bx.x += bx.vx*dt;
+      bx.x = clamp(bx.x, 0, world.bounds.w - bx.w);
+      bx.punchCD = Math.max(0, bx.punchCD - dt);
+      const pb={x:player.x,y:player.y,w:player.w,h:player.h};
+      if (aabb(pb,bx) && bx.punchCD<=0){
+        bx.punchCD = 0.65;
+        spawnSparks(bx.x+bx.w/2, bx.y+8, true);
+        takeDamage("🥊");
+      }
+    }
+
+    for (const s of sparks){
+      s.t -= dt;
+      s.vy += 520*dt;
+      s.x += s.vx*dt;
+      s.y += s.vy*dt;
+    }
+    while (sparks.length && sparks[0].t<=0) sparks.shift();
+
+    if (world.goal && aabb({x:player.x,y:player.y,w:player.w,h:player.h}, world.goal)) winLevel();
+
+    updateCam();
+  }
+
+  function render(){
+    drawBackground();
+    for (const p of world.platforms) drawPlatform(p);
+    for (const sp of world.spikes) drawSpikes(sp);
+    for (const s of world.saws) drawSaw(s);
+    for (const t of world.darts) drawTurret(t);
+    if (world.bossTurret) drawTurret(world.bossTurret);
+    for (const pr of world.projectiles) drawProjectile(pr);
+    for (const e of world.enemies) drawEnemy(e);
+    for (const c of world.chests) drawChest(c);
+    if (world.goal) drawGoal(world.goal);
+    if (world.boss) drawBoss(world.boss);
+    if (world.boxer) drawBoxer(world.boxer);
+    drawFox();
+    drawSparks();
+
+    ctx.imageSmoothingEnabled=false;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+  }
+
+  // LOOP
+  let last=performance.now();
+  function loop(now){
+    const dt = clamp((now-last)/1000, 0, 0.033);
+    last=now;
+    step(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // START
+  loadLevel(0);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
